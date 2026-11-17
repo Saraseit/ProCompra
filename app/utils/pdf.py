@@ -11,7 +11,7 @@ from datetime import date
 from io import BytesIO
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
@@ -75,6 +75,8 @@ def _estilos():
                                  textColor=TENUE, fontName="Helvetica-Bold"),
         "derecha": ParagraphStyle("d", parent=base, fontSize=9, leading=12,
                                   textColor=TINTA, alignment=TA_RIGHT),
+        "contrato": ParagraphStyle("c", parent=base, fontSize=8.5, leading=11,
+                                   textColor=TINTA, fontName="Courier", alignment=TA_CENTER),
     }
 
 
@@ -174,18 +176,19 @@ def generar_pdf_orden(orden: dict) -> BytesIO:
     hist.append(Spacer(1, 14))
 
     # ── Partidas ──────────────────────────────────────────
-    filas = [["CANT.", "UNIDAD", "CONCEPTO", "P. UNITARIO", "IMPORTE"]]
+    filas = [["CANT.", "UNIDAD", "CONCEPTO", "CONTRATO", "P. UNITARIO", "IMPORTE"]]
     for p in orden.get("partidas") or []:
         cantidad = float(p.get("cantidad") or 0)
         filas.append([
             f"{cantidad:g}",
             p.get("unidad") or "—",
             Paragraph(p.get("concepto") or "—", est["normal"]),
+            Paragraph(p.get("contrato") or "—", est["contrato"]),
             _dinero(p.get("precio_unitario")),
             _dinero(p.get("importe")),
         ])
 
-    anchos = [ancho * 0.09, ancho * 0.12, ancho * 0.47, ancho * 0.16, ancho * 0.16]
+    anchos = [ancho * 0.08, ancho * 0.10, ancho * 0.38, ancho * 0.14, ancho * 0.15, ancho * 0.15]
     tabla = Table(filas, colWidths=anchos, repeatRows=1)
     tabla.setStyle(TableStyle([
         ("BACKGROUND",    (0, 0), (-1, 0), FONDO),
@@ -195,7 +198,8 @@ def generar_pdf_orden(orden: dict) -> BytesIO:
         ("FONTSIZE",      (0, 1), (-1, -1), 9),
         ("TEXTCOLOR",     (0, 1), (-1, -1), TINTA),
         ("ALIGN",         (0, 0), (1, -1), "CENTER"),
-        ("ALIGN",         (3, 0), (-1, -1), "RIGHT"),
+        ("ALIGN",         (3, 0), (3, 0), "CENTER"),
+        ("ALIGN",         (4, 0), (-1, -1), "RIGHT"),
         ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
         ("BOX",           (0, 0), (-1, -1), 0.6, BORDE),
         ("INNERGRID",     (0, 0), (-1, -1), 0.4, BORDE),
