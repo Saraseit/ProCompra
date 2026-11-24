@@ -13,7 +13,71 @@ HILO = {"id": "p2", "concepto": "Hilo", "cantidad": 2, "unidad": "CAJA", "precio
 
 
 def test_totales_con_iva():
-    assert ajustes.totales([TELA, HILO]) == {"subtotal": 3500.0, "iva": 560.0, "total": 4060.0}
+    assert ajustes.totales([TELA, HILO]) == {"subtotal": 3500.0, "descuento": 0.0, "iva": 560.0, "total": 4060.0}
+
+
+def test_descuento_por_porcentaje_se_resta_antes_del_iva():
+    t = ajustes.totales([TELA, HILO], {"descuento_tipo": "porcentaje", "descuento_valor": 10, "con_iva": True})
+    assert t == {"subtotal": 3500.0, "descuento": 350.0, "iva": 504.0, "total": 3654.0}
+
+
+def test_descuento_por_importe_y_tope_en_el_subtotal():
+    t = ajustes.totales([TELA, HILO], {"descuento_tipo": "importe", "descuento_valor": 500})
+    assert t == {"subtotal": 3500.0, "descuento": 500.0, "iva": 480.0, "total": 3480.0}
+    assert ajustes.calcular_descuento(100.0, "importe", 250) == 100.0
+    assert ajustes.calcular_descuento(100.0, "porcentaje", 150) == 100.0
+    assert ajustes.calcular_descuento(100.0, None, 30) == 0.0
+
+
+def test_orden_sin_iva():
+    t = ajustes.totales([TELA, HILO], {"descuento_tipo": "porcentaje", "descuento_valor": 10, "con_iva": False})
+    assert t == {"subtotal": 3500.0, "descuento": 350.0, "iva": 0.0, "total": 3150.0}
+
+
+def test_redondeo_de_centavos_como_postgres():
+    # 33.335 → 33.34 (mitad hacia arriba), no 33.33 como el round() bancario.
+    assert ajustes.calcular_descuento(333.35, "porcentaje", 10) == 33.34
+
+
+def test_texto_descuento():
+    assert ajustes.texto_descuento("porcentaje", 12.5) == "12.5 %"
+    assert ajustes.texto_descuento("importe", 1250) == "$1,250.00"
+    assert ajustes.texto_descuento(None, 0) == "sin descuento"
+
+
+def _edicion(**kw):
+    partida = {k: v for k, v in TELA.items() if k not in ("id", "req_id")}
+    return api_ajustes.EdicionOrden(partidas=[partida], **kw)
+
+
+def test_edicion_valida_el_descuento():
+    with pytest.raises(Exception, match="100 %"):
+        _edicion(descuento_tipo="porcentaje", descuento_valor=120)
+    with pytest.raises(Exception, match="monto o porcentaje"):
+        _edicion(descuento_tipo="importe")
+    with pytest.raises(Exception):
+        _edicion(descuento_tipo="regalo", descuento_valor=5)
+
+
+def test_config_descuento_describe_los_cambios():
+    orden = {"descuento_tipo": None, "descuento_valor": 0, "con_iva": True}
+    cambios, lineas = api_ajustes._config_descuento(orden, _edicion(descuento_tipo="porcentaje", descuento_valor=10, con_iva=False))
+    assert cambios == {"descuento_tipo": "porcentaje", "descuento_valor": 10.0, "con_iva": False}
+    assert lineas == ["Descuento: sin descuento → 10 %", "IVA: se quitó (orden sin IVA)"]
+
+    orden = {"descuento_tipo": "importe", "descuento_valor": 200, "con_iva": False}
+    cambios, lineas = api_ajustes._config_descuento(orden, _edicion(descuento_tipo="ninguno", con_iva=True))
+    assert cambios == {"descuento_tipo": None, "descuento_valor": 0.0, "con_iva": True}
+    assert lineas == ["Descuento: $200.00 → sin descuento", "IVA: se agregó el 16 %"]
+
+
+def test_config_descuento_sin_cambios_y_sin_migracion():
+    orden = {"descuento_tipo": "importe", "descuento_valor": 200, "con_iva": True}
+    assert api_ajustes._config_descuento(orden, _edicion(descuento_tipo="importe", descuento_valor=200, con_iva=True)) == ({}, [])
+    assert api_ajustes._config_descuento({}, _edicion()) == ({}, [])
+    with pytest.raises(Exception) as e:
+        api_ajustes._config_descuento({}, _edicion(con_iva=False))
+    assert e.value.status_code == 503
 
 
 def test_describe_cambios_agregadas_quitadas_y_editadas():

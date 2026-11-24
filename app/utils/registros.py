@@ -456,7 +456,7 @@ class Motor:
                 avisos.append("Factura PPD: falta el complemento de pago de este abono")
             elif parcial:
                 avisos.append("Factura PUE pagada en abonos: debió emitirse PPD")
-        elif not factura and desglosa and not fuerza_nd:
+        elif not factura and desglosa and not fuerza_nd and a.get("con_iva", True):
             _, iva = desglosar(monto)
         nd = iva <= 0
 

@@ -45,6 +45,18 @@ class EdicionOrden(BaseModel):
     motivo: Optional[str] = None
     proveedor_id: Optional[str] = None
     observaciones: Optional[str] = None
+    # Descuento y IVA (fase 9). None = no se toca; descuento_tipo «ninguno» lo quita.
+    descuento_tipo: Optional[Literal["importe", "porcentaje", "ninguno"]] = None
+    descuento_valor: Optional[float] = Field(default=None, ge=0)
+    con_iva: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def _descuento_valido(self):
+        if self.descuento_tipo == "porcentaje" and (self.descuento_valor or 0) > 100:
+            raise ValueError("el descuento no puede pasar de 100 %")
+        if self.descuento_tipo in ajustes.TIPOS_DESCUENTO and self.descuento_valor is None:
+            raise ValueError("captura el monto o porcentaje del descuento")
+        return self
 
     @field_validator("motivo", "observaciones")
     @classmethod
@@ -105,7 +117,7 @@ class SurtidoParcial(BaseModel):
 def _orden(orden_id: str) -> dict:
     orden = una_fila(
         supabase.table("ordenes_compra")
-        .select("id, folio, estado, tipo_pago, total, proveedor_id, creado_por, proveedor:proveedor_id(id,nombre)")
+        .select("*, proveedor:proveedor_id(id,nombre)")
         .eq("id", orden_id)
     )
     if not orden:
@@ -122,10 +134,44 @@ def _proveedor_activo(proveedor_id: str) -> dict:
     return prov
 
 
-def _guardar_totales(orden_id: str, partidas: list[dict]) -> dict:
-    t = ajustes.totales(partidas)
-    supabase.table("ordenes_compra").update(t).eq("id", orden_id).execute()
+FALTA_MIGRACION_DESCUENTOS = (
+    "Falta aplicar la migración 2026-11-24_fase9_descuentos.sql en Supabase "
+    "para capturar descuentos u órdenes sin IVA"
+)
+
+
+def _guardar_totales(orden_id: str, partidas: list[dict], orden: Optional[dict] = None, extra: dict = None) -> dict:
+    """Escribe los totales con el descuento y el IVA de `orden`. Sin la fase 9
+    (la orden no trae con_iva) no se escribe la columna descuento."""
+    orden = orden or {}
+    t = ajustes.totales(partidas, orden)
+    datos = {**t, **(extra or {})}
+    if "con_iva" not in orden:
+        datos.pop("descuento", None)
+    supabase.table("ordenes_compra").update(datos).eq("id", orden_id).execute()
     return t
+
+
+def _config_descuento(orden: dict, body: "EdicionOrden") -> tuple[dict, list[str]]:
+    """Los campos de descuento/IVA que cambian y cómo contarlo en el historial."""
+    tipo_antes = orden.get("descuento_tipo")
+    valor_antes = float(orden.get("descuento_valor") or 0)
+    iva_antes = orden.get("con_iva", True) is not False
+    cambios, lineas = {}, []
+
+    if body.descuento_tipo is not None:
+        tipo = None if body.descuento_tipo == "ninguno" or not body.descuento_valor else body.descuento_tipo
+        valor = round(float(body.descuento_valor or 0), 4) if tipo else 0.0
+        if tipo != tipo_antes or round(valor, 4) != round(valor_antes, 4):
+            cambios.update({"descuento_tipo": tipo, "descuento_valor": valor})
+            lineas.append(f"Descuento: {ajustes.texto_descuento(tipo_antes, valor_antes)} → "
+                          f"{ajustes.texto_descuento(tipo, valor)}")
+    if body.con_iva is not None and body.con_iva != iva_antes:
+        cambios["con_iva"] = body.con_iva
+        lineas.append("IVA: se agregó el 16 %" if body.con_iva else "IVA: se quitó (orden sin IVA)")
+    if cambios and "con_iva" not in orden:
+        raise HTTPException(status_code=503, detail=FALTA_MIGRACION_DESCUENTOS)
+    return cambios, lineas
 
 
 def _liberar_si_huerfano(req_ids: set) -> None:
@@ -179,7 +225,15 @@ def editar_orden(
     if body.observaciones is not None:
         cambios_orden["observaciones"] = body.observaciones
 
-    lineas = ajustes.describir_cambios(antes, nuevas)
+    cambios_descuento, lineas_descuento = _config_descuento(orden, body)
+    config = {**orden, **cambios_descuento}
+    if config.get("descuento_tipo") == "importe":
+        subtotal = ajustes.totales(nuevas)["subtotal"]
+        if float(config.get("descuento_valor") or 0) > subtotal:
+            raise HTTPException(status_code=400, detail=f"El descuento ({_dinero(config['descuento_valor'])}) "
+                                                        f"no puede ser mayor que el subtotal ({_dinero(subtotal)})")
+
+    lineas = ajustes.describir_cambios(antes, nuevas) + lineas_descuento
     if prov_nuevo:
         lineas.insert(0, f"Proveedor: {(orden.get('proveedor') or {}).get('nombre', '—')} → {prov_nuevo['nombre']}")
     if not lineas and not cambios_orden:
@@ -200,7 +254,7 @@ def editar_orden(
         _liberar_si_huerfano({p["req_id"] for p in quitadas if p.get("req_id")})
 
     total_antes = float(orden.get("total") or 0)
-    t = _guardar_totales(orden_id, nuevas)
+    t = _guardar_totales(orden_id, nuevas, config, extra=cambios_descuento)
     if cambios_orden:
         supabase.table("ordenes_compra").update(cambios_orden).eq("id", orden_id).execute()
     if round(t["total"], 2) != round(total_antes, 2):
@@ -256,7 +310,7 @@ def surtido_parcial(
             supabase.table("partidas").delete().eq("id", a["id"]).execute()
     restantes = supabase.table("partidas").select("*").eq("orden_id", orden_id).execute().data or []
     total_antes = float(orden.get("total") or 0)
-    t = _guardar_totales(orden_id, restantes)
+    t = _guardar_totales(orden_id, restantes, orden)
 
     # 2. El faltante, a una orden nueva ligada a la original.
     nueva = None

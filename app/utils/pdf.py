@@ -210,22 +210,27 @@ def generar_pdf_orden(orden: dict) -> BytesIO:
     hist.append(Spacer(1, 10))
 
     # ── Totales ───────────────────────────────────────────
-    totales = Table(
-        [
-            ["Subtotal", _dinero(orden.get("subtotal"))],
-            ["IVA 16%",  _dinero(orden.get("iva"))],
-            ["TOTAL",    _dinero(orden.get("total"))],
-        ],
-        colWidths=[ancho * 0.19, ancho * 0.16],
-        hAlign="RIGHT",
-    )
+    filas_totales = [["Subtotal", _dinero(orden.get("subtotal"))]]
+    descuento = float(orden.get("descuento") or 0)
+    if descuento > 0:
+        etiqueta = "Descuento"
+        if orden.get("descuento_tipo") == "porcentaje":
+            etiqueta += f" ({float(orden.get('descuento_valor') or 0):g} %)"
+        filas_totales.append([etiqueta, "-" + _dinero(descuento)])
+    if orden.get("con_iva", True) is False:
+        filas_totales.append(["Sin IVA", _dinero(0)])
+    else:
+        filas_totales.append(["IVA 16%", _dinero(orden.get("iva"))])
+    filas_totales.append(["TOTAL", _dinero(orden.get("total"))])
+    ultima = len(filas_totales) - 1
+    totales = Table(filas_totales, colWidths=[ancho * 0.19, ancho * 0.16], hAlign="RIGHT")
     totales.setStyle(TableStyle([
         ("ALIGN",      (0, 0), (-1, -1), "RIGHT"),
         ("FONTSIZE",   (0, 0), (-1, -1), 9),
-        ("TEXTCOLOR",  (0, 0), (0, 1), TENUE),
-        ("FONTNAME",   (0, 2), (-1, 2), "Helvetica-Bold"),
-        ("FONTSIZE",   (0, 2), (-1, 2), 11),
-        ("LINEABOVE",  (0, 2), (-1, 2), 0.8, TINTA),
+        ("TEXTCOLOR",  (0, 0), (0, ultima - 1), TENUE),
+        ("FONTNAME",   (0, ultima), (-1, ultima), "Helvetica-Bold"),
+        ("FONTSIZE",   (0, ultima), (-1, ultima), 11),
+        ("LINEABOVE",  (0, ultima), (-1, ultima), 0.8, TINTA),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))

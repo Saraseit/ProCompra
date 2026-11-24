@@ -182,7 +182,7 @@ def _numero(valor, defecto: float) -> float:
 # ── Generación de renglones ───────────────────────────
 
 SELECT_ORDEN = (
-    "id,folio,total,proveedor_id,proveedor:proveedor_id(id,nombre),"
+    "*,proveedor:proveedor_id(id,nombre),"
     "partidas(concepto,cantidad,importe,contrato),facturas(total,iva,metodo_pago,serie,folio,historica)"
 )
 
@@ -247,7 +247,7 @@ def _datos_pago(mov: dict, caja: dict, reglas: list[dict]) -> dict:
         lista.append({
             "pago_id": a["id"], "orden_id": a["orden_id"], "monto": float(a["monto"] or 0),
             "naturaleza": a.get("naturaleza"), "orden_folio": o.get("folio"), "proveedor": o.get("proveedor") or {},
-            "partidas": partidas, "factura": _factura(o.get("facturas")),
+            "partidas": partidas, "factura": _factura(o.get("facturas")), "con_iva": o.get("con_iva", True) is not False,
             "pagado_previo": previos.get(a["orden_id"], 0), "iva_previo": iva_previo.get(a["orden_id"], 0),
         })
     lineas = (supabase.table("pago_lineas").select("*").eq("movimiento_id", mov["id"]).order("renglon").execute()).data or []

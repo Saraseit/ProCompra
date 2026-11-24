@@ -6,6 +6,7 @@ Cambios a una orden después de creada: edición de partidas y surtido parcial.
 Funciones puras (sin acceso a la base) para poder probarlas sin Supabase.
 """
 
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 IVA = 0.16
@@ -30,10 +31,43 @@ def _cant(valor) -> str:
     return f"{n:g}"
 
 
-def totales(partidas: list[dict]) -> dict:
-    subtotal = round(sum(_num(p.get("cantidad")) * _num(p.get("precio_unitario")) for p in partidas), 2)
-    iva = round(subtotal * IVA, 2)
-    return {"subtotal": subtotal, "iva": iva, "total": round(subtotal + iva, 2)}
+TIPOS_DESCUENTO = ("importe", "porcentaje")
+
+
+def _r2(valor) -> float:
+    """Redondeo a centavos como Postgres (mitad hacia arriba), no el bancario de round()."""
+    return float(Decimal(str(valor)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def calcular_descuento(subtotal: float, tipo: Optional[str], valor) -> float:
+    """El descuento en pesos. Igual que el trigger recalcular_totales_orden (fase 9)."""
+    valor = _num(valor)
+    if tipo == "porcentaje":
+        return _r2(subtotal * min(valor, 100) / 100)
+    if tipo == "importe":
+        return min(_r2(valor), subtotal)
+    return 0.0
+
+
+def totales(partidas: list[dict], orden: Optional[dict] = None) -> dict:
+    """Subtotal (antes del descuento), descuento, IVA 16 % sobre lo que queda
+    (0 si la orden va sin IVA) y total. `orden` aporta descuento_tipo,
+    descuento_valor y con_iva; sin ellos es la cuenta de siempre."""
+    orden = orden or {}
+    subtotal = _r2(sum(_num(p.get("cantidad")) * _num(p.get("precio_unitario")) for p in partidas))
+    descuento = calcular_descuento(subtotal, orden.get("descuento_tipo"), orden.get("descuento_valor"))
+    base = _r2(subtotal - descuento)
+    iva = _r2(base * IVA) if orden.get("con_iva", True) is not False else 0.0
+    return {"subtotal": subtotal, "descuento": descuento, "iva": iva, "total": _r2(base + iva)}
+
+
+def texto_descuento(tipo: Optional[str], valor) -> str:
+    """«10 %», «$250.00» o «sin descuento», para el historial y el PDF."""
+    if tipo == "porcentaje":
+        return f"{_num(valor):g} %"
+    if tipo == "importe":
+        return f"${_num(valor):,.2f}"
+    return "sin descuento"
 
 
 def cambio_partida(antes: dict, despues: dict) -> dict:

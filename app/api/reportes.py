@@ -176,7 +176,7 @@ def exportar_gastos_excel(
     ws.title = "Gasto ejercido"
 
     encabezados = ["Folio", "Fecha", "Proveedor", "RFC", "Tipo de pago",
-                   "Estado", "Subtotal", "IVA", "Total"]
+                   "Estado", "Subtotal", "Descuento", "IVA", "Total"]
     ws.append(encabezados)
 
     relleno = PatternFill("solid", fgColor="F4F1EA")
@@ -195,6 +195,7 @@ def exportar_gastos_excel(
             ETIQUETAS_PAGO.get(o.get("tipo_pago"), o.get("tipo_pago")),
             ETIQUETAS_ESTADO.get(o.get("estado"), o.get("estado")),
             float(o.get("subtotal") or 0),
+            float(o.get("descuento") or 0),
             float(o.get("iva") or 0),
             float(o.get("total") or 0),
         ])
@@ -202,17 +203,17 @@ def exportar_gastos_excel(
     ultima = ws.max_row
     if ordenes:
         ws.cell(row=ultima + 1, column=6, value="Total").font = Font(bold=True)
-        for col in (7, 8, 9):
+        for col in (7, 8, 9, 10):
             letra = get_column_letter(col)
             celda = ws.cell(row=ultima + 1, column=col,
                             value=f"=SUM({letra}2:{letra}{ultima})")
             celda.font = Font(bold=True)
 
-    for col in range(7, 10):
+    for col in range(7, 11):
         for fila in range(2, ws.max_row + 1):
             ws.cell(row=fila, column=col).number_format = '"$"#,##0.00'
 
-    anchos = [8, 12, 42, 16, 18, 16, 14, 12, 14]
+    anchos = [8, 12, 42, 16, 18, 16, 14, 12, 12, 14]
     for i, ancho in enumerate(anchos, start=1):
         ws.column_dimensions[get_column_letter(i)].width = ancho
     ws.freeze_panes = "A2"

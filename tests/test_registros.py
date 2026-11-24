@@ -383,3 +383,11 @@ def test_reglas_iniciales_salen_con_las_mismas_columnas():
     assert len({tuple(sorted(f)) for f in filas}) == 1
     assert all(f["cuenta_id"] or f["fuerza_nd"] or f["desglosa_iva"] or f["plantilla_id"] for f in filas)
     assert len({f["nombre"] for f in filas}) == len(filas)
+
+
+def test_orden_sin_iva_no_desglosa_iva_sin_factura():
+    partidas = [{"concepto": "Recibo CFE", "importe": 1160.00}]
+    con = MOTOR.generar(pago(aplicaciones=[aplicacion(1160.00, partidas)]))
+    assert [x["cargo"] for x in con] == [1000.00, 160.00]
+    (sin,) = MOTOR.generar(pago(aplicaciones=[aplicacion(1160.00, partidas, con_iva=False)]))
+    assert sin["cargo"] == 1160.00 and " ND " in sin["ref"]
