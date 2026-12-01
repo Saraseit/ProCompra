@@ -16,7 +16,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
-    KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+    Flowable, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 
 TINTA      = colors.HexColor("#26241D")
@@ -102,21 +102,66 @@ def _bloque_datos(titulo: str, lineas: list[tuple[str, str]], est, ancho) -> Tab
     return t
 
 
-def generar_pdf_orden(orden: dict) -> BytesIO:
-    """Arma el PDF de una orden ya cargada con proveedor, creador y partidas."""
-    buffer = BytesIO()
-    folio = orden.get("folio")
-    doc = SimpleDocTemplate(
+class _MarcaFolio(Flowable):
+    """Marca invisible: el pie de cada página dice de qué orden es (útil al unir varias)."""
+
+    def __init__(self, folio):
+        super().__init__()
+        self.folio = folio
+        self.width = self.height = 0
+
+    def draw(self):
+        self.canv._folio_oc = self.folio
+
+
+class _Documento(SimpleDocTemplate):
+    """El pie se dibuja al terminar la página, cuando ya se sabe su orden."""
+
+    def afterPage(self):
+        canvas = self.canv
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(TENUE)
+        canvas.drawString(self.leftMargin, 10 * mm,
+                          f"ProCompra · Minimal 4.0 · Orden #{getattr(canvas, '_folio_oc', '')}")
+        canvas.drawRightString(self.pagesize[0] - self.rightMargin, 10 * mm, f"Página {canvas.getPageNumber()}")
+        canvas.restoreState()
+
+
+def _documento(buffer: BytesIO, titulo: str) -> _Documento:
+    return _Documento(
         buffer,
         pagesize=letter,
         leftMargin=18 * mm, rightMargin=18 * mm,
         topMargin=16 * mm, bottomMargin=16 * mm,
-        title=f"Orden de compra {folio}",
+        title=titulo,
         author="ProCompra · Minimal 4.0",
     )
+
+
+def generar_pdf_orden(orden: dict) -> BytesIO:
+    """Arma el PDF de una orden ya cargada con proveedor, creador y partidas."""
+    return generar_pdf_ordenes([orden], f"Orden de compra {orden.get('folio')}")
+
+
+def generar_pdf_ordenes(ordenes: list[dict], titulo: str = "Órdenes de compra") -> BytesIO:
+    """Varias órdenes en un solo PDF; cada una empieza en hoja nueva."""
+    buffer = BytesIO()
+    doc = _documento(buffer, titulo)
     est = _estilos()
-    ancho = doc.width
     hist = []
+    for i, orden in enumerate(ordenes):
+        if i:
+            hist.append(PageBreak())
+        hist += _historia(orden, est, doc.width)
+    doc.build(hist)
+    buffer.seek(0)
+    return buffer
+
+
+def _historia(orden: dict, est, ancho) -> list:
+    folio = orden.get("folio")
+    hist = [_MarcaFolio(folio)]
 
     # ── Encabezado ────────────────────────────────────────
     encabezado = Table(
@@ -263,20 +308,4 @@ def generar_pdf_orden(orden: dict) -> BytesIO:
     ]))
     hist.append(firmas)
 
-    def pie(canvas, documento):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 7)
-        canvas.setFillColor(TENUE)
-        canvas.drawString(
-            documento.leftMargin, 10 * mm,
-            f"ProCompra · Minimal 4.0 · Orden #{folio}",
-        )
-        canvas.drawRightString(
-            documento.pagesize[0] - documento.rightMargin, 10 * mm,
-            f"Página {canvas.getPageNumber()}",
-        )
-        canvas.restoreState()
-
-    doc.build(hist, onFirstPage=pie, onLaterPages=pie)
-    buffer.seek(0)
-    return buffer
+    return hist

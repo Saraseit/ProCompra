@@ -175,3 +175,24 @@ def test_almacen_crea_requerimientos_y_edita_ordenes():
     crear = next(r for r in requerimientos.router.routes if r.path == "/requerimientos" and "POST" in r.methods)
     cierres = [c.cell_contents for d in crear.dependant.dependencies for c in (d.call.__closure__ or ())]
     assert ROLES_OPERACION in cierres
+
+
+def test_descarga_masiva_valida_ids_y_formato():
+    uno = "11111111-1111-1111-1111-111111111111"
+    body = ordenes.DescargaMasiva(ids=[uno, uno])
+    assert body.ids == [uno] and body.formato == "zip"
+    with pytest.raises(Exception):
+        ordenes.DescargaMasiva(ids=[])
+    with pytest.raises(Exception):
+        ordenes.DescargaMasiva(ids=[uno], formato="rar")
+    with pytest.raises(Exception):
+        ordenes.DescargaMasiva(ids=["no-es-uuid"])
+    assert ordenes._nombre_archivo('TELAS / ASIS: "S.A."') == "TELAS ASIS S.A."
+
+
+def test_pdf_unido_una_hoja_por_orden_con_contratos():
+    from app.utils.pdf import generar_pdf_ordenes
+    orden = lambda folio: {"folio": folio, "estado": "autorizada", "proveedor": {"nombre": "PARISINA"},
+                           "partidas": [{**TELA, "importe": 3400}], "subtotal": 3400, "iva": 544, "total": 3944}
+    pdf = generar_pdf_ordenes([orden(901), orden(902)]).getvalue()
+    assert pdf.startswith(b"%PDF") and pdf.count(b"/Type /Page\n") + pdf.count(b"/Type /Page ") >= 2

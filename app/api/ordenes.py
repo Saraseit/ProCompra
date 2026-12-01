@@ -2,8 +2,11 @@
 app/api/ordenes.py
 """
 
+import re
 import time
+import zipfile
 from datetime import date, datetime, timezone
+from io import BytesIO
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends
 from fastapi.responses import StreamingResponse
@@ -13,7 +16,7 @@ from uuid import UUID
 from app.database import supabase, una_fila
 from app.auth import usuario_actual, requiere_rol
 from app.roles import ROLES_ADMIN, ROLES_OPERACION, ROLES_CONTABILIDAD, ROLES_TODOS
-from app.utils.pdf import generar_pdf_orden
+from app.utils.pdf import generar_pdf_orden, generar_pdf_ordenes
 from app.utils import ajustes, credito, notificaciones, storage
 from app.utils.bandeja import falta_tabla
 from app.api import precios
@@ -61,6 +64,9 @@ SELECT_LISTADO = (
 SELECT_DETALLE = (
     "*,proveedor:proveedor_id(*),creador:creado_por(id,nombre,correo)"
 )
+# Lo que necesita el PDF, para muchas órdenes a la vez.
+SELECT_PDF = "*,proveedor:proveedor_id(*),creador:creado_por(id,nombre,correo),partidas(*)"
+MAX_DESCARGA = 300
 SELECT_ADJUNTO = "*,subido:subido_por(id,nombre)"
 SELECT_FACTURA_ORDEN = (
     "id,uuid_fiscal,serie,folio,total,fecha_emision,nombre_emisor,rfc_emisor,vinculacion"
@@ -481,6 +487,62 @@ def descargar_pdf(orden_id: str, usuario=Depends(usuario_actual)):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
     )
+
+
+class DescargaMasiva(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=MAX_DESCARGA)
+    formato: str = "zip"
+
+    @field_validator("ids")
+    @classmethod
+    def _ids_validos(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(_uuid_valido(x) for x in v))
+
+    @field_validator("formato")
+    @classmethod
+    def _formato_valido(cls, v: str) -> str:
+        if v not in ("zip", "unido"):
+            raise ValueError("debe ser 'zip' o 'unido'")
+        return v
+
+
+def ordenes_para_pdf(ids: list[str]) -> list[dict]:
+    """Las órdenes con lo que lleva el PDF, en pocas consultas y ordenadas por folio."""
+    ordenes = []
+    for i in range(0, len(ids), 100):
+        ordenes += supabase.table("ordenes_compra").select(SELECT_PDF).in_("id", ids[i:i + 100]).execute().data or []
+    for o in ordenes:
+        o["partidas"] = sorted(o.get("partidas") or [], key=lambda p: str(p.get("created_at") or ""))
+    return sorted(ordenes, key=lambda o: o.get("folio") or 0)
+
+
+def _nombre_archivo(texto: str) -> str:
+    limpio = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", texto or "")
+    return re.sub(r"\s+", " ", limpio).strip()[:80]
+
+
+@router.post("/pdf")
+def descargar_pdfs(body: DescargaMasiva, usuario=Depends(usuario_actual)):
+    """Varias órdenes de una vez: un ZIP con un PDF por orden o un solo PDF con todas."""
+    ordenes = ordenes_para_pdf(body.ids)
+    if not ordenes:
+        raise HTTPException(status_code=404, detail="No se encontraron las órdenes")
+    hoy = date.today().isoformat()
+    if body.formato == "unido":
+        nombre = f"ordenes-de-compra-{hoy}.pdf"
+        return StreamingResponse(generar_pdf_ordenes(ordenes), media_type="application/pdf",
+                                 headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for o in ordenes:
+            proveedor = _nombre_archivo((o.get("proveedor") or {}).get("nombre"))
+            nombre = f"OC {o.get('folio')}" + (f" - {proveedor}" if proveedor else "") + ".pdf"
+            zf.writestr(nombre, generar_pdf_orden(o).getvalue())
+    buffer.seek(0)
+    nombre = f"ordenes-de-compra-{hoy}.zip"
+    return StreamingResponse(buffer, media_type="application/zip",
+                             headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 @router.post("", status_code=201)
