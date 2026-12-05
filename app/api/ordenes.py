@@ -59,7 +59,7 @@ TIPOS_COMPROBANTE = ("ticket", "factura")
 # multilínea las relaciones anidadas se pierden sin error. Van en una sola línea.
 SELECT_LISTADO = (
     "*,proveedor:proveedor_id(id,nombre,correo,telefono),"
-    "creador:creado_por(id,nombre),partidas(concepto),adjuntos(count)"
+    "creador:creado_por(id,nombre),partidas(concepto,contrato),adjuntos(count)"
 )
 SELECT_DETALLE = (
     "*,proveedor:proveedor_id(*),creador:creado_por(id,nombre,correo)"
@@ -455,7 +455,9 @@ def listar_ordenes(
         .select(SELECT_LISTADO)
         .order("created_at", desc=True)
     )
-    if estado:
+    if estado == "todas":
+        pass  # incluye las canceladas
+    elif estado:
         if estado not in ESTADOS_ORDEN:
             raise HTTPException(status_code=400, detail=f"Estado inválido: {estado}")
         query = query.eq("estado", estado)
