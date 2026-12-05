@@ -50,15 +50,35 @@ def calcular_descuento(subtotal: float, tipo: Optional[str], valor) -> float:
 
 
 def totales(partidas: list[dict], orden: Optional[dict] = None) -> dict:
-    """Subtotal (antes del descuento), descuento, IVA 16 % sobre lo que queda
-    (0 si la orden va sin IVA) y total. `orden` aporta descuento_tipo,
-    descuento_valor y con_iva; sin ellos es la cuenta de siempre."""
+    """Subtotal (antes del descuento), descuento, IVA y total, igual que el
+    trigger recalcular_totales_orden. `orden` aporta descuento_tipo,
+    descuento_valor, con_iva e iva_incluido; sin ellos es la cuenta de siempre.
+
+    Con iva_incluido los precios ya traen IVA: el total es la suma menos el
+    descuento y de ahí se separa el IVA; subtotal y descuento quedan sin IVA.
+    """
     orden = orden or {}
-    subtotal = _r2(sum(_num(p.get("cantidad")) * _num(p.get("precio_unitario")) for p in partidas))
-    descuento = calcular_descuento(subtotal, orden.get("descuento_tipo"), orden.get("descuento_valor"))
-    base = _r2(subtotal - descuento)
-    iva = _r2(base * IVA) if orden.get("con_iva", True) is not False else 0.0
-    return {"subtotal": subtotal, "descuento": descuento, "iva": iva, "total": _r2(base + iva)}
+    suma = _r2(sum(_num(p.get("cantidad")) * _num(p.get("precio_unitario")) for p in partidas))
+    descuento = calcular_descuento(suma, orden.get("descuento_tipo"), orden.get("descuento_valor"))
+    con_iva = orden.get("con_iva", True) is not False
+    if con_iva and orden.get("iva_incluido"):
+        total = _r2(suma - descuento)
+        base = _r2(total / (1 + IVA))
+        subtotal = _r2(suma / (1 + IVA))
+        return {"subtotal": subtotal, "descuento": _r2(subtotal - base), "iva": _r2(total - base), "total": total}
+    base = _r2(suma - descuento)
+    iva = _r2(base * IVA) if con_iva else 0.0
+    return {"subtotal": suma, "descuento": descuento, "iva": iva, "total": _r2(base + iva)}
+
+
+def modo_iva(orden: dict) -> str:
+    """'mas_iva' | 'incluido' | 'sin_iva'."""
+    if orden.get("con_iva", True) is False:
+        return "sin_iva"
+    return "incluido" if orden.get("iva_incluido") else "mas_iva"
+
+
+TEXTO_MODO_IVA = {"mas_iva": "más IVA 16 %", "incluido": "IVA incluido en los precios", "sin_iva": "sin IVA"}
 
 
 def texto_descuento(tipo: Optional[str], valor) -> str:

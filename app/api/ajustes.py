@@ -49,6 +49,8 @@ class EdicionOrden(BaseModel):
     descuento_tipo: Optional[Literal["importe", "porcentaje", "ninguno"]] = None
     descuento_valor: Optional[float] = Field(default=None, ge=0)
     con_iva: Optional[bool] = None
+    # Fase 10: los precios ya traen IVA (solo cuenta si con_iva).
+    iva_incluido: Optional[bool] = None
 
     @model_validator(mode="after")
     def _descuento_valido(self):
@@ -134,6 +136,10 @@ def _proveedor_activo(proveedor_id: str) -> dict:
     return prov
 
 
+FALTA_MIGRACION_IVA_INCLUIDO = (
+    "Falta aplicar la migración 2026-12-05_fase10_iva_incluido.sql en Supabase "
+    "para capturar precios con IVA incluido"
+)
 FALTA_MIGRACION_DESCUENTOS = (
     "Falta aplicar la migración 2026-11-24_fase9_descuentos.sql en Supabase "
     "para capturar descuentos u órdenes sin IVA"
@@ -166,11 +172,22 @@ def _config_descuento(orden: dict, body: "EdicionOrden") -> tuple[dict, list[str
             cambios.update({"descuento_tipo": tipo, "descuento_valor": valor})
             lineas.append(f"Descuento: {ajustes.texto_descuento(tipo_antes, valor_antes)} → "
                           f"{ajustes.texto_descuento(tipo, valor)}")
-    if body.con_iva is not None and body.con_iva != iva_antes:
-        cambios["con_iva"] = body.con_iva
-        lineas.append("IVA: se agregó el 16 %" if body.con_iva else "IVA: se quitó (orden sin IVA)")
+    if body.con_iva is not None or body.iva_incluido is not None:
+        incluido_antes = bool(orden.get("iva_incluido"))
+        con = iva_antes if body.con_iva is None else body.con_iva
+        incluido = con and (incluido_antes if body.iva_incluido is None else body.iva_incluido)
+        modo_antes = ajustes.modo_iva(orden)
+        modo = ajustes.modo_iva({"con_iva": con, "iva_incluido": incluido})
+        if modo != modo_antes:
+            if con != iva_antes:
+                cambios["con_iva"] = con
+            if incluido != incluido_antes:
+                cambios["iva_incluido"] = incluido
+            lineas.append(f"IVA: {ajustes.TEXTO_MODO_IVA[modo_antes]} → {ajustes.TEXTO_MODO_IVA[modo]}")
     if cambios and "con_iva" not in orden:
         raise HTTPException(status_code=503, detail=FALTA_MIGRACION_DESCUENTOS)
+    if "iva_incluido" in cambios and "iva_incluido" not in orden:
+        raise HTTPException(status_code=503, detail=FALTA_MIGRACION_IVA_INCLUIDO)
     return cambios, lineas
 
 
@@ -312,8 +329,10 @@ def surtido_parcial(
     total_antes = float(orden.get("total") or 0)
     t = _guardar_totales(orden_id, restantes, orden)
 
-    # 2. El faltante, a una orden nueva ligada a la original.
+    # 2. El faltante, a una orden nueva ligada a la original. Hereda cómo va el
+    # IVA (los precios se capturan igual que en la original) pero no el descuento.
     nueva = None
+    modo_iva = {k: orden[k] for k in ("con_iva", "iva_incluido") if k in orden}
     if plan["complemento"]:
         estado_nuevo = "autorizacion" if body.complemento.enviar_a_autorizacion else "borrador"
         res = supabase.table("ordenes_compra").insert({
@@ -323,12 +342,13 @@ def surtido_parcial(
             "estado":          estado_nuevo,
             "orden_origen_id": orden_id,
             "observaciones":   f"Complemento de la orden #{orden['folio']}: {body.motivo}",
+            **modo_iva,
         }).execute()
         nueva = res.data[0]
         supabase.table("partidas").insert(
             [{**p, "orden_id": nueva["id"]} for p in plan["complemento"]]
         ).execute()
-        _guardar_totales(nueva["id"], plan["complemento"])
+        _guardar_totales(nueva["id"], plan["complemento"], modo_iva)
         registrar_evento(nueva["id"], "Orden creada",
                          detalle=f"Complemento de la orden #{orden['folio']} ({orden['proveedor']['nombre']}): {body.motivo}",
                          usuario_id=usuario["id"])

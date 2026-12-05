@@ -248,6 +248,7 @@ def _datos_pago(mov: dict, caja: dict, reglas: list[dict]) -> dict:
             "pago_id": a["id"], "orden_id": a["orden_id"], "monto": float(a["monto"] or 0),
             "naturaleza": a.get("naturaleza"), "orden_folio": o.get("folio"), "proveedor": o.get("proveedor") or {},
             "partidas": partidas, "factura": _factura(o.get("facturas")), "con_iva": o.get("con_iva", True) is not False,
+            "iva_orden": float(o.get("iva") or 0), "total_orden": float(o.get("total") or 0),
             "pagado_previo": previos.get(a["orden_id"], 0), "iva_previo": iva_previo.get(a["orden_id"], 0),
         })
     lineas = (supabase.table("pago_lineas").select("*").eq("movimiento_id", mov["id"]).order("renglon").execute()).data or []
@@ -255,7 +256,7 @@ def _datos_pago(mov: dict, caja: dict, reglas: list[dict]) -> dict:
     return {
         "fecha": mov["fecha_pago"], "plaza": mov.get("plaza") or caja.get("plaza") or "MID",
         "poliza": motor.texto_poliza(caja.get("prefijo_poliza"), mov.get("poliza")),
-        "caja_id": caja["id"], "comision": float(mov.get("comision") or 0), "diferencia": float(mov.get("diferencia") or 0),
+        "caja_id": caja["id"], "caja_tipo": caja.get("tipo"), "comision": float(mov.get("comision") or 0), "diferencia": float(mov.get("diferencia") or 0),
         "aplicaciones": lista, "lineas": lineas, "proveedor_texto": mov.get("proveedor_texto"),
     }
 

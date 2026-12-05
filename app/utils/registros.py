@@ -12,6 +12,8 @@ Un renglón es una fila del archivo de importación: importe, cuenta, texto
 
 - [CDV] solo si la cuenta del renglón lo lleva; el IVA (H01) nunca.
 - ND si el grupo no tiene renglón de IVA.
+- Sin XML, una orden con IVA pagada desde banco o tarjeta desglosa el IVA de la
+  orden (el XML llega después); desde caja chica queda ND salvo regla.
 - Importes a 2 decimales; el IVA siempre por diferencia para cuadrar al centavo.
 """
 
@@ -30,6 +32,11 @@ PLACEHOLDERS = ("VERBO", "CONCEPTO", "ITEMS", "PROVEEDOR", "FOLIO", "DOC")
 VERBOS = ("COMPRA", "PAGO", "REEMBOLSO", "RETIRO")
 SUSTANTIVOS = ("SUBRENTA", "RENTA", "FABRICACION", "MANTENIMIENTO", "SERVICIO", "LAVANDERIA", "FLETE")
 AGRUPAN = "LAVANDERIA,DEPTO360"
+
+# Cajas de efectivo: sus compras suelen ser tickets sin factura, así que sin XML
+# van ND aunque la orden traiga IVA.
+CAJAS_EFECTIVO = ("caja_chica_virtual",)
+AVISO_IVA_ORDEN = "IVA tomado de la orden: falta anexar el XML"
 
 PLANTILLA_GENERAL = "{VERBO} DE {CONCEPTO}"
 
@@ -456,8 +463,15 @@ class Motor:
                 avisos.append("Factura PPD: falta el complemento de pago de este abono")
             elif parcial:
                 avisos.append("Factura PUE pagada en abonos: debió emitirse PPD")
-        elif not factura and desglosa and not fuerza_nd and a.get("con_iva", True):
-            _, iva = desglosar(monto)
+        elif not factura and not fuerza_nd and a.get("con_iva", True):
+            iva_orden, total_orden = float(a.get("iva_orden") or 0), float(a.get("total_orden") or 0)
+            if desglosa:
+                _, iva = desglosar(monto)
+            elif iva_orden > 0 and total_orden > 0 and pago.get("caja_tipo") not in CAJAS_EFECTIVO:
+                pagado_previo = float(a.get("pagado_previo") or 0)
+                liquida = pagado_previo + monto >= total_orden - TOLERANCIA
+                iva = iva_de_abono(monto, total_orden, iva_orden, a.get("iva_previo") or 0, liquida)
+                avisos.append(AVISO_IVA_ORDEN)
         nd = iva <= 0
 
         doc = ((factura.get("serie") or "") + (factura.get("folio") or "")) if factura else ""

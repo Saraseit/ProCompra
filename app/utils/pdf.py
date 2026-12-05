@@ -255,7 +255,10 @@ def _historia(orden: dict, est, ancho) -> list:
     hist.append(Spacer(1, 10))
 
     # ── Totales ───────────────────────────────────────────
-    filas_totales = [["Subtotal", _dinero(orden.get("subtotal"))]]
+    # Con precios con IVA incluido el subtotal y el descuento se muestran sin IVA
+    # (subtotal - descuento + IVA = total), y se aclara junto al IVA.
+    incluido = orden.get("con_iva", True) is not False and bool(orden.get("iva_incluido"))
+    filas_totales = [["Subtotal sin IVA" if incluido else "Subtotal", _dinero(orden.get("subtotal"))]]
     descuento = float(orden.get("descuento") or 0)
     if descuento > 0:
         etiqueta = "Descuento"
@@ -265,10 +268,10 @@ def _historia(orden: dict, est, ancho) -> list:
     if orden.get("con_iva", True) is False:
         filas_totales.append(["Sin IVA", _dinero(0)])
     else:
-        filas_totales.append(["IVA 16%", _dinero(orden.get("iva"))])
+        filas_totales.append(["IVA 16% (incluido en precios)" if incluido else "IVA 16%", _dinero(orden.get("iva"))])
     filas_totales.append(["TOTAL", _dinero(orden.get("total"))])
     ultima = len(filas_totales) - 1
-    totales = Table(filas_totales, colWidths=[ancho * 0.19, ancho * 0.16], hAlign="RIGHT")
+    totales = Table(filas_totales, colWidths=[ancho * (0.30 if incluido else 0.19), ancho * 0.16], hAlign="RIGHT")
     totales.setStyle(TableStyle([
         ("ALIGN",      (0, 0), (-1, -1), "RIGHT"),
         ("FONTSIZE",   (0, 0), (-1, -1), 9),

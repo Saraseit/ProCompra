@@ -63,12 +63,12 @@ def test_config_descuento_describe_los_cambios():
     orden = {"descuento_tipo": None, "descuento_valor": 0, "con_iva": True}
     cambios, lineas = api_ajustes._config_descuento(orden, _edicion(descuento_tipo="porcentaje", descuento_valor=10, con_iva=False))
     assert cambios == {"descuento_tipo": "porcentaje", "descuento_valor": 10.0, "con_iva": False}
-    assert lineas == ["Descuento: sin descuento → 10 %", "IVA: se quitó (orden sin IVA)"]
+    assert lineas == ["Descuento: sin descuento → 10 %", "IVA: más IVA 16 % → sin IVA"]
 
     orden = {"descuento_tipo": "importe", "descuento_valor": 200, "con_iva": False}
     cambios, lineas = api_ajustes._config_descuento(orden, _edicion(descuento_tipo="ninguno", con_iva=True))
     assert cambios == {"descuento_tipo": None, "descuento_valor": 0.0, "con_iva": True}
-    assert lineas == ["Descuento: $200.00 → sin descuento", "IVA: se agregó el 16 %"]
+    assert lineas == ["Descuento: $200.00 → sin descuento", "IVA: sin IVA → más IVA 16 %"]
 
 
 def test_config_descuento_sin_cambios_y_sin_migracion():
@@ -196,3 +196,43 @@ def test_pdf_unido_una_hoja_por_orden_con_contratos():
                            "partidas": [{**TELA, "importe": 3400}], "subtotal": 3400, "iva": 544, "total": 3944}
     pdf = generar_pdf_ordenes([orden(901), orden(902)]).getvalue()
     assert pdf.startswith(b"%PDF") and pdf.count(b"/Type /Page\n") + pdf.count(b"/Type /Page ") >= 2
+
+
+# ── IVA incluido en los precios (fase 10) ─────────────
+
+def test_iva_incluido_separa_el_iva_del_total():
+    t = ajustes.totales([TELA, HILO], {"con_iva": True, "iva_incluido": True})
+    assert t == {"subtotal": 3017.24, "descuento": 0.0, "iva": 482.76, "total": 3500.0}
+
+
+def test_iva_incluido_con_descuento_cuadra():
+    t = ajustes.totales([TELA, HILO], {"con_iva": True, "iva_incluido": True,
+                                       "descuento_tipo": "porcentaje", "descuento_valor": 10})
+    assert t["total"] == 3150.0
+    assert round(t["subtotal"] - t["descuento"] + t["iva"], 2) == t["total"]
+    assert t == {"subtotal": 3017.24, "descuento": 301.72, "iva": 434.48, "total": 3150.0}
+
+
+def test_iva_incluido_no_aplica_si_la_orden_va_sin_iva():
+    t = ajustes.totales([TELA, HILO], {"con_iva": False, "iva_incluido": True})
+    assert t == {"subtotal": 3500.0, "descuento": 0.0, "iva": 0.0, "total": 3500.0}
+
+
+def test_modo_iva_en_el_historial():
+    orden = {"con_iva": True, "iva_incluido": False, "descuento_tipo": None, "descuento_valor": 0}
+    body = api_ajustes.EdicionOrden(partidas=[{**TELA, "id": None, "req_id": None}], iva_incluido=True)
+    cambios, lineas = api_ajustes._config_descuento(orden, body)
+    assert cambios == {"iva_incluido": True}
+    assert lineas == ["IVA: más IVA 16 % → IVA incluido en los precios"]
+    body = api_ajustes.EdicionOrden(partidas=[{**TELA, "id": None, "req_id": None}], con_iva=False, iva_incluido=False)
+    cambios, lineas = api_ajustes._config_descuento({**orden, "iva_incluido": True}, body)
+    assert cambios == {"con_iva": False, "iva_incluido": False}
+    assert lineas == ["IVA: IVA incluido en los precios → sin IVA"]
+
+
+def test_iva_incluido_sin_migracion_avisa():
+    orden = {"con_iva": True, "descuento_tipo": None, "descuento_valor": 0}
+    body = api_ajustes.EdicionOrden(partidas=[{**TELA, "id": None, "req_id": None}], iva_incluido=True)
+    with pytest.raises(api_ajustes.HTTPException) as e:
+        api_ajustes._config_descuento(orden, body)
+    assert e.value.status_code == 503 and "fase10" in e.value.detail

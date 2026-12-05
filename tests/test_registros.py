@@ -391,3 +391,51 @@ def test_orden_sin_iva_no_desglosa_iva_sin_factura():
     assert [x["cargo"] for x in con] == [1000.00, 160.00]
     (sin,) = MOTOR.generar(pago(aplicaciones=[aplicacion(1160.00, partidas, con_iva=False)]))
     assert sin["cargo"] == 1160.00 and " ND " in sin["ref"]
+
+
+# ── Orden con IVA pagada sin XML (caso de la orden 891) ──
+
+def _orden_891(**kw):
+    partidas = [{"concepto": "Andamios", "cantidad": 4, "importe": 467.08, "contrato": "HUNXECTAMAN"}]
+    return aplicacion(541.80, partidas, proveedor=("af", "ANDAMIOS FRANCO"), iva_orden=74.73, total_orden=541.80, **kw)
+
+
+def test_orden_con_iva_desde_banco_sin_xml_desglosa_el_iva_de_la_orden():
+    r = MOTOR.generar(pago(caja_tipo="banco", aplicaciones=[_orden_891()]))
+    assert [(x["cargo"], x["es_iva"]) for x in r] == [(467.07, False), (74.73, True)]
+    assert all(" ND " not in x["ref"] for x in r)
+    assert all(R.AVISO_IVA_ORDEN in x["avisos"] for x in r)
+
+
+def test_orden_con_iva_desde_caja_chica_sin_xml_sigue_nd():
+    (r,) = MOTOR.generar(pago(caja_tipo="caja_chica_virtual", aplicaciones=[_orden_891()]))
+    assert r["cargo"] == 541.80 and " ND " in r["ref"]
+
+
+def test_orden_sin_iva_desde_banco_va_nd():
+    (r,) = MOTOR.generar(pago(caja_tipo="banco", aplicaciones=[_orden_891(con_iva=False)]))
+    assert r["cargo"] == 541.80 and " ND " in r["ref"]
+
+
+def test_regla_que_fuerza_nd_gana_al_iva_de_la_orden():
+    (r,) = MOTOR.generar(pago(caja_tipo="banco", plaza="CUN", aplicaciones=[_orden_891()]))
+    assert r["cargo"] == 541.80 and " ND " in r["ref"]
+
+
+def test_con_xml_manda_el_iva_de_la_factura_y_no_avisa():
+    r = MOTOR.generar(pago(caja_tipo="banco", aplicaciones=[
+        _orden_891(factura={"total": 541.80, "iva": 74.73, "metodo_pago": "PUE"})]))
+    assert [x["cargo"] for x in r] == [467.07, 74.73]
+    assert all(R.AVISO_IVA_ORDEN not in x["avisos"] for x in r)
+
+
+def test_abonos_sin_xml_reparten_el_iva_de_la_orden_al_centavo():
+    a1 = _orden_891()
+    a1["monto"] = 300.00
+    r1 = MOTOR.generar(pago(caja_tipo="banco", aplicaciones=[a1]))
+    iva1 = [x["cargo"] for x in r1 if x["es_iva"]][0]
+    a2 = _orden_891(pagado_previo=300.00, iva_previo=iva1)
+    a2["monto"] = 241.80
+    r2 = MOTOR.generar(pago(caja_tipo="banco", aplicaciones=[a2]))
+    iva2 = [x["cargo"] for x in r2 if x["es_iva"]][0]
+    assert round(iva1 + iva2, 2) == 74.73
