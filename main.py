@@ -5,8 +5,12 @@ Punto de entrada del servidor FastAPI.
 Ejecutar con: uvicorn main:app --reload
 """
 
-from fastapi import FastAPI
+import logging
+
+import httpx
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.config import settings
 
 app = FastAPI(
@@ -15,6 +19,23 @@ app = FastAPI(
     version="1.0.0",
     redirect_slashes=False,
 )
+
+# ── Errores inesperados ───────────────────────────────
+# Va antes que CORS para quedar por dentro: así hasta un error 500 lleva las
+# cabeceras CORS y el navegador muestra el mensaje en vez de "Network error".
+@app.middleware("http")
+async def errores_con_cors(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except httpx.TransportError:
+        logging.exception("Sin conexión con Supabase en %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=503, content={
+            "detail": "No hubo conexión con la base de datos. Intenta de nuevo en unos segundos."})
+    except Exception:
+        logging.exception("Error inesperado en %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=500, content={
+            "detail": "Error interno del servidor. Si se repite, avisa al administrador."})
+
 
 # ── CORS ──────────────────────────────────────────────
 # Permite que el frontend React se comunique con el backend
