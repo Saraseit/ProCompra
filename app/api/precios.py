@@ -103,17 +103,21 @@ def _exigir_migracion():
 
 # Catálogo en memoria: la vista agrega toda la tabla, y reconocer una
 # descripción compara contra todos los textos conocidos.
+# Se reemplaza el dict completo en vez de vaciarlo: una petición que ya tiene
+# el catálogo anterior en la mano (otro hilo) no debe verlo vaciarse a medias.
 _cache: dict = {"t": 0.0}
 
 
 def invalidar() -> None:
-    _cache.clear()
-    _cache["t"] = 0.0
+    global _cache
+    _cache = {"t": 0.0}
 
 
 def _catalogo() -> dict:
-    if _cache.get("articulos") is not None and time.time() - _cache["t"] < SEGUNDOS_CACHE:
-        return _cache
+    global _cache
+    actual = _cache
+    if actual.get("articulos") is not None and time.time() - actual["t"] < SEGUNDOS_CACHE:
+        return actual
     articulos = _todas(lambda: supabase.table("precios_articulos").select(COLUMNAS_ARTICULO).order("clave"))
     alias = _todas(lambda: supabase.table("insumo_alias").select("texto_norm,insumo_id,ignorar").order("texto_norm"))
     insumos = _todas(lambda: supabase.table("insumos").select("id,nombre,unidad,clave_sat,notas").order("nombre"))
@@ -125,8 +129,7 @@ def _catalogo() -> dict:
     del_catalogo += [{"texto": a["texto_norm"], "insumo_id": a["insumo_id"]} for a in alias if a["insumo_id"]]
     sueltos = [{"texto": a["texto_norm"], "clave": a["clave"]} for a in articulos if not a["insumo_id"]]
 
-    _cache.clear()
-    _cache.update(
+    nuevo = dict(
         t=time.time(),
         articulos=articulos,
         por_clave={a["clave"]: a for a in articulos},
@@ -138,7 +141,8 @@ def _catalogo() -> dict:
         indice_todo=precios.IndiceTextos(del_catalogo + sueltos),
         stats={},
     )
-    return _cache
+    _cache = nuevo
+    return nuevo
 
 
 def _nombres_proveedor() -> dict:
