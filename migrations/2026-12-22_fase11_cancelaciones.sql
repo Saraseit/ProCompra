@@ -22,11 +22,14 @@ create table if not exists public.solicitudes_cancelacion (
   )
 );
 
--- Una sola solicitud pendiente por orden y por requerimiento.
-create unique index if not exists solicitudes_cancelacion_orden_pendiente
-  on public.solicitudes_cancelacion(orden_id) where estado = 'pendiente' and orden_id is not null;
-create unique index if not exists solicitudes_cancelacion_req_pendiente
-  on public.solicitudes_cancelacion(req_id) where estado = 'pendiente' and req_id is not null;
+-- Puede haber varias solicitudes pendientes de la misma orden o requerimiento.
+-- (Una versión anterior de este archivo las limitaba a una: se quitan si existen.)
+drop index if exists public.solicitudes_cancelacion_orden_pendiente;
+drop index if exists public.solicitudes_cancelacion_req_pendiente;
+create index if not exists solicitudes_cancelacion_orden_idx
+  on public.solicitudes_cancelacion(orden_id) where orden_id is not null;
+create index if not exists solicitudes_cancelacion_req_idx
+  on public.solicitudes_cancelacion(req_id) where req_id is not null;
 create index if not exists solicitudes_cancelacion_estado_idx
   on public.solicitudes_cancelacion(estado, created_at desc);
 

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from app.database import supabase
+from app.utils import bandeja
 from app.utils.bandeja import falta_tabla
 
 TABLA = "solicitudes_cancelacion"
@@ -56,33 +57,32 @@ def bloqueo_requerimiento(req: dict) -> Optional[str]:
     return None
 
 
-def pendiente_de(columna: str, valor: str) -> Optional[dict]:
-    """Solicitud pendiente de una orden (orden_id) o requerimiento (req_id)."""
+def pendientes_de(columna: str, valor: str) -> list[dict]:
+    """Solicitudes pendientes de una orden (orden_id) o requerimiento (req_id), la más antigua primero."""
     try:
-        filas = (
+        return (
             supabase.table(TABLA)
             .select("id,motivo,created_at,solicitante:solicitado_por(id,nombre)")
-            .eq(columna, valor).eq("estado", "pendiente").limit(1).execute()
+            .eq(columna, valor).eq("estado", "pendiente").order("created_at").execute()
         ).data or []
     except Exception as e:
         if falta_tabla(e):
-            return None
+            return []
         raise
-    return filas[0] if filas else None
 
 
-def pendientes_de_requerimientos(ids: list[str]) -> dict[str, dict]:
-    """req_id → solicitud pendiente, para marcar la lista de requerimientos."""
-    resultado: dict[str, dict] = {}
+def pendientes_de_requerimientos(ids: list[str]) -> dict[str, list[dict]]:
+    """req_id → sus solicitudes pendientes, para marcar la lista de requerimientos."""
+    resultado: dict[str, list[dict]] = {}
     ids = list(ids)
     try:
         for i in range(0, len(ids), 50):
             for f in (
                 supabase.table(TABLA)
                 .select("id,req_id,motivo,created_at,solicitante:solicitado_por(id,nombre)")
-                .in_("req_id", ids[i:i + 50]).eq("estado", "pendiente").execute()
+                .in_("req_id", ids[i:i + 50]).eq("estado", "pendiente").order("created_at").execute()
             ).data or []:
-                resultado[f["req_id"]] = f
+                resultado.setdefault(f["req_id"], []).append(f)
     except Exception as e:
         if not falta_tabla(e):
             print(f"[CANCELACIONES] no se leyeron las pendientes: {e}")
@@ -90,15 +90,29 @@ def pendientes_de_requerimientos(ids: list[str]) -> dict[str, dict]:
     return resultado
 
 
-def cerrar_pendientes(columna: str, valor: str, usuario_id: str, respuesta: str) -> None:
-    """Contabilidad canceló directamente: la solicitud pendiente queda aprobada."""
+def cerrar_pendientes(columna: str, valor: str, usuario_id: str, respuesta: str) -> list[dict]:
+    """Ya se canceló: las solicitudes que seguían pendientes quedan aprobadas.
+
+    Devuelve las que cerró, para avisar a quienes las pidieron.
+    """
     try:
-        supabase.table(TABLA).update({
+        return supabase.table(TABLA).update({
             "estado": "aprobada",
             "resuelto_por": usuario_id,
             "respuesta": respuesta,
             "resuelto_at": datetime.now(timezone.utc).isoformat(),
-        }).eq(columna, valor).eq("estado", "pendiente").execute()
+        }).eq(columna, valor).eq("estado", "pendiente").execute().data or []
     except Exception as e:
         if not falta_tabla(e):
             print(f"[CANCELACIONES] no se cerró la solicitud de {columna}={valor}: {e}")
+        return []
+
+
+def cerrar_y_avisar(columna: str, valor: str, usuario: dict, que: str, orden_id: str = None) -> None:
+    """Cancelación directa: cierra las solicitudes pendientes y avisa a quienes las pidieron."""
+    cerradas = cerrar_pendientes(columna, valor, usuario["id"], "Cancelada directamente por contabilidad")
+    quienes = {s.get("solicitado_por") for s in cerradas} - {None, usuario["id"]}
+    if quienes:
+        bandeja.avisar(list(quienes), f"{usuario.get('nombre') or 'Contabilidad'} canceló {que}",
+                       "Atendió tu solicitud de cancelación", orden_id=orden_id,
+                       tipo="cancelacion", creado_por=usuario["id"])

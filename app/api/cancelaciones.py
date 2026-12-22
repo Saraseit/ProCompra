@@ -133,22 +133,16 @@ def solicitar(body: SolicitudCreate, usuario=Depends(requiere_rol(*ROLES_TODOS))
     if motivo:
         raise HTTPException(status_code=409, detail=motivo)
 
+    # Puede haber varias pendientes del mismo objetivo: cada quien deja su motivo.
     columna = "orden_id" if body.tipo == "orden" else "req_id"
     try:
-        if cc.pendiente_de(columna, body.id) is not None:
-            raise HTTPException(status_code=409, detail="Ya hay una solicitud de cancelación pendiente")
         res = supabase.table(cc.TABLA).insert({
             "tipo": body.tipo,
             columna: body.id,
             "motivo": body.motivo,
             "solicitado_por": usuario["id"],
         }).execute()
-    except HTTPException:
-        raise
     except Exception as e:
-        texto = str(e)
-        if "23505" in texto or "duplicate key" in texto:
-            raise HTTPException(status_code=409, detail="Ya hay una solicitud de cancelación pendiente")
         _sin_tabla(e)
 
     nombre_usuario = usuario.get("nombre") or "Alguien"
@@ -220,12 +214,24 @@ def resolver(
     elif tipo == "orden":
         ordenes.registrar_evento(objetivo_id, "Cancelación rechazada", detalle=body.respuesta, usuario_id=usuario["id"])
 
-    if sol.get("solicitado_por") and sol["solicitado_por"] != usuario["id"]:
-        resultado = "aprobó" if body.aprobar else "rechazó"
+    # Al cancelar, las demás solicitudes del mismo objetivo quedan aprobadas también.
+    resueltas = [sol]
+    if body.aprobar:
+        columna = "orden_id" if tipo == "orden" else "req_id"
+        resueltas += cc.cerrar_pendientes(columna, objetivo_id, usuario["id"],
+                                          body.respuesta or "Cancelada por otra solicitud")
+
+    resultado = "aprobó" if body.aprobar else "rechazó"
+    avisados = {usuario["id"]}
+    for s in resueltas:
+        quien = s.get("solicitado_por")
+        if not quien or quien in avisados:
+            continue
+        avisados.add(quien)
         bandeja.avisar(
-            [sol["solicitado_por"]],
+            [quien],
             f"{usuario.get('nombre') or 'Contabilidad'} {resultado} cancelar {_nombre(tipo, objetivo)}",
-            body.respuesta or sol["motivo"],
+            body.respuesta or s["motivo"],
             orden_id=objetivo_id if tipo == "orden" else None,
             tipo="cancelacion",
             creado_por=usuario["id"],

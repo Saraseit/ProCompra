@@ -134,7 +134,7 @@ def listar_requerimientos(
         [f["id"] for f in filas if f.get("estado") == "pendiente"]
     )
     for f in filas:
-        f["cancelacion"] = pendientes.get(f["id"])
+        f["cancelaciones"] = pendientes.get(f["id"], [])
     return filas
 
 
@@ -248,4 +248,4 @@ def cancelar_requerimiento(
     )
     if not res.data:
         raise HTTPException(status_code=404, detail="Requerimiento no encontrado o ya no está pendiente")
-    cancelaciones.cerrar_pendientes("req_id", req_id, usuario["id"], "Cancelado directamente por contabilidad")
+    cancelaciones.cerrar_y_avisar("req_id", req_id, usuario, f"el requerimiento «{res.data[0].get('descripcion') or ''}»")

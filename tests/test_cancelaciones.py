@@ -75,6 +75,12 @@ def test_estados_cancelables_son_los_de_contabilidad():
     assert set(cc.ETIQUETA_ESTADO) == set(ordenes.ESTADOS_ORDEN)
 
 
+def test_se_permiten_varias_solicitudes_pendientes():
+    from pathlib import Path
+    sql = (Path(__file__).resolve().parent.parent / "migrations" / "2026-12-22_fase11_cancelaciones.sql").read_text("utf-8")
+    assert "create unique index" not in sql.lower()
+
+
 def test_requerimiento_cancelable_solo_pendiente():
     assert cc.bloqueo_requerimiento({"estado": "pendiente"}) is None
     assert "cancelado" in cc.bloqueo_requerimiento({"estado": "cancelado"})

@@ -381,10 +381,10 @@ def orden_completa(orden_id: str) -> Optional[dict]:
     ).data
     _agregar_vinculos(orden)
     try:
-        orden["cancelacion"] = cancelaciones.pendiente_de("orden_id", orden_id)
+        orden["cancelaciones"] = cancelaciones.pendientes_de("orden_id", orden_id)
     except Exception as e:
         print(f"[CANCELACIONES] orden {orden_id}: {e}")
-        orden["cancelacion"] = None
+        orden["cancelaciones"] = []
     return orden
 
 
@@ -699,7 +699,7 @@ def cambiar_estado(
     )
     if body.estado == "rechazada":
         _liberar_requerimientos(orden_id)
-        cancelaciones.cerrar_pendientes("orden_id", orden_id, usuario["id"], "Cancelada directamente por contabilidad")
+        cancelaciones.cerrar_y_avisar("orden_id", orden_id, usuario, f"la orden #{orden.get('folio')}", orden_id)
 
     registrar_evento(orden_id, EVENTOS_ESTADO[body.estado],
                      detalle=body.detalle, usuario_id=usuario["id"])
