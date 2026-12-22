@@ -18,6 +18,7 @@ from app.auth import usuario_actual, requiere_rol
 from app.roles import ROLES_ADMIN, ROLES_OPERACION, ROLES_CONTABILIDAD, ROLES_TODOS
 from app.utils.pdf import generar_pdf_orden, generar_pdf_ordenes
 from app.utils import ajustes, credito, notificaciones, storage
+from app.utils import cancelaciones
 from app.utils.bandeja import falta_tabla
 from app.api import precios
 
@@ -379,6 +380,11 @@ def orden_completa(orden_id: str) -> Optional[dict]:
         .execute()
     ).data
     _agregar_vinculos(orden)
+    try:
+        orden["cancelacion"] = cancelaciones.pendiente_de("orden_id", orden_id)
+    except Exception as e:
+        print(f"[CANCELACIONES] orden {orden_id}: {e}")
+        orden["cancelacion"] = None
     return orden
 
 
@@ -693,6 +699,7 @@ def cambiar_estado(
     )
     if body.estado == "rechazada":
         _liberar_requerimientos(orden_id)
+        cancelaciones.cerrar_pendientes("orden_id", orden_id, usuario["id"], "Cancelada directamente por contabilidad")
 
     registrar_evento(orden_id, EVENTOS_ESTADO[body.estado],
                      detalle=body.detalle, usuario_id=usuario["id"])
@@ -916,6 +923,7 @@ def eliminar_orden(
         {"estado": "rechazada"}
     ).eq("id", orden_id).execute()
     _liberar_requerimientos(orden_id)
+    cancelaciones.cerrar_pendientes("orden_id", orden_id, usuario["id"], "Orden eliminada")
     registrar_evento(orden_id, "Orden eliminada", usuario_id=usuario["id"])
 
 

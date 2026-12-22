@@ -10,7 +10,8 @@ from typing import Optional
 from uuid import UUID
 from app.database import supabase, una_fila
 from app.auth import usuario_actual, requiere_rol
-from app.roles import ROLES_OPERACION
+from app.roles import ROLES_CONTABILIDAD, ROLES_OPERACION
+from app.utils import cancelaciones
 
 router = APIRouter(prefix="/requerimientos", tags=["Requerimientos"])
 
@@ -128,8 +129,13 @@ def listar_requerimientos(
     if usuario["rol"] == "solicitante":
         query = query.eq("solicitante_id", usuario["id"])
 
-    res = query.execute()
-    return res.data
+    filas = query.execute().data or []
+    pendientes = cancelaciones.pendientes_de_requerimientos(
+        [f["id"] for f in filas if f.get("estado") == "pendiente"]
+    )
+    for f in filas:
+        f["cancelacion"] = pendientes.get(f["id"])
+    return filas
 
 
 @router.get("/{req_id}")
@@ -231,16 +237,15 @@ def borrar_definitivo(
 @router.delete("/{req_id}", status_code=204)
 def cancelar_requerimiento(
     req_id: str,
-    usuario = Depends(usuario_actual),
+    usuario = Depends(requiere_rol(*ROLES_CONTABILIDAD)),
 ):
-    query = (
+    """Cancelación directa de contabilidad. Los demás la piden en /cancelaciones."""
+    res = (
         supabase.table("requerimientos")
         .update({"estado": "cancelado"})
-        .eq("id", req_id)
+        .eq("id", req_id).eq("estado", "pendiente")
+        .execute()
     )
-    # Solicitantes solo pueden cancelar sus propios requerimientos
-    if usuario["rol"] == "solicitante":
-        query = query.eq("solicitante_id", usuario["id"])
-    res = query.execute()
     if not res.data:
-        raise HTTPException(status_code=404, detail="Requerimiento no encontrado")
+        raise HTTPException(status_code=404, detail="Requerimiento no encontrado o ya no está pendiente")
+    cancelaciones.cerrar_pendientes("req_id", req_id, usuario["id"], "Cancelado directamente por contabilidad")
